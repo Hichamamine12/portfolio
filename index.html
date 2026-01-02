@@ -1,0 +1,115 @@
+/*
+====================================================
+ LBOX MAROC COMPTA – ALL-IN-ONE CODE
+ Application Desktop complète et professionnelle
+ Adaptée pour fonctionner directement sur LBox (Lolendor/LBox)
+ Auteur : Hicham Rachdi
+====================================================
+*/
+
+// ===============================
+// IMPORTS CORE LBOX
+// ===============================
+const { App, Window, License, IPC, Database } = require('../../core/lbox');
+const path = require('path');
+const fs = require('fs');
+
+// ===============================
+// INITIALISATION APPLICATION
+// ===============================
+const app = new App({ id: 'maroc-compta', name: 'LBox Maroc Compta', version: '1.0.0' });
+License.require(app, { expiration: '2026-12-31' });
+
+// ===============================
+// BASE DE DONNÉES SQLITE
+// ===============================
+const db = new Database('maroc_compta.db');
+db.exec(`
+CREATE TABLE IF NOT EXISTS societes(id INTEGER PRIMARY KEY AUTOINCREMENT, nom TEXT, ice TEXT, rc TEXT, exercice INTEGER);
+CREATE TABLE IF NOT EXISTS ecritures(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, journal TEXT, compte TEXT, debit REAL, credit REAL);
+CREATE TABLE IF NOT EXISTS factures(id INTEGER PRIMARY KEY AUTOINCREMENT, numero TEXT, client TEXT, ht REAL, tva REAL, ttc REAL);
+CREATE TABLE IF NOT EXISTS documents(id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, contenu TEXT, created_at TEXT);
+`);
+
+// ===============================
+// MODULES MÉTIERS
+// ===============================
+const ComptaService = {
+  ecriture(data) { db.insert('ecritures', data); },
+  balance() { return db.query('SELECT compte, SUM(debit-credit) solde FROM ecritures GROUP BY compte'); }
+};
+
+const TVAService = { calcul(ht,taux){ return ht*taux; } };
+
+const FactureService = {
+  create(data){
+    const tva = TVAService.calcul(data.ht, data.taux);
+    const ttc = data.ht + tva;
+    db.insert('factures', { ...data, tva, ttc });
+    ComptaService.ecriture({ date:new Date(), journal:'Vente', compte:'700', debit:0, credit:data.ht });
+    ComptaService.ecriture({ date:new Date(), journal:'TVA', compte:'4455', debit:0, credit:tva });
+  }
+};
+
+const ImportService = {
+  document(type, contenu){ db.insert('documents', { type, contenu, created_at:new Date() }); }
+};
+
+const AuditService = {
+  verifier(){
+    const bal = ComptaService.balance();
+    let anomalies=[];
+    bal.forEach(c => { if(Math.abs(c.solde) > 0.01) anomalies.push(`Écart compte ${c.compte}`); });
+    return anomalies;
+  }
+};
+
+// ===============================
+// IPC (UI ↔ BACKEND)
+// ===============================
+IPC.handle('facture:create', FactureService.create);
+IPC.handle('compta:balance', ComptaService.balance);
+IPC.handle('import:document', ImportService.document);
+IPC.handle('audit:verifier', AuditService.verifier);
+
+// ===============================
+// WINDOW UI
+// ===============================
+const mainWindow = new Window({ title:'LBox Maroc Compta', width:1280, height:800 });
+mainWindow.loadFile('./ui/index.html');
+
+// ===============================
+// UI FRONTEND (INDEX.HTML)
+// ===============================
+fs.writeFileSync(path.join(__dirname,'ui','index.html'),`<!DOCTYPE html><html lang='fr'>
+<head><meta charset='UTF-8'><title>LBox Maroc Compta</title>
+<style>
+body{margin:0;font-family:Segoe UI;background:#0f172a;color:#e5e7eb}
+header{background:#020617;padding:14px;font-size:18px}
+nav{position:fixed;left:0;top:50px;width:240px;height:100%;background:#020617}
+nav button{width:100%;padding:12px;border:0;background:none;color:#cbd5f5;text-align:left}
+nav button:hover{background:#1e293b}
+main{margin-left:240px;padding:20px}
+.card{background:#020617;padding:15px;border-radius:10px;margin-bottom:15px}
+</style></head>
+<body>
+<header>📊 LBox Maroc Compta – Professionnel</header>
+<nav>
+<button onclick="ui('dashboard')">🏠 Dashboard</button>
+<button onclick="ui('balance')">📘 Balance</button>
+<button onclick="ui('facture')">🧾 Facturation</button>
+<button onclick="ui('import')">📥 Import</button>
+<button onclick="ui('audit')">🕵️ Audit</button>
+<button onclick="ui('export')">📤 Export</button>
+</nav>
+<main id='c'><div class='card'>Bienvenue</div></main>
+<script>
+function ui(module){document.getElementById('c').innerHTML='<div class=card>Module '+module+' actif</div>'}
+</script>
+</body></html>`);
+
+// ===============================
+// START APPLICATION
+// ===============================
+app.start();
+console.log('✅ LBox Maroc Compta – ALL-IN-ONE prêt à fonctionner');
